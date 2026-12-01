@@ -16,7 +16,7 @@ Google OAuth scope ที่ร้องขอ: openid, email, profile เท่
 ## Gmail SMTP
 
 Worker secrets:
-- SMTP_USER: อีเมล Gmail ที่ใช้ส่ง
+- SMTP_USER: อีเมล Gmail ที่ใช้ส่ง (เพิ่มเป็น Text variable หรือ Secret ก็ได้)
 - SMTP_APP_PASSWORD: App Password 16 ตัว
 
 การเชื่อมต่อ:
