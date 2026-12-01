@@ -191,19 +191,31 @@ function mailTemplate(title, message, link) {
   return '<div style="font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:28px;border:1px solid #e8e8f0;border-radius:16px;color:#24243a"><div style="font-size:20px;font-weight:700;color:#6d5ce8">THP</div><h2 style="font-size:19px;margin:20px 0 8px">' + escapeHtml(title) + '</h2><p style="line-height:1.7;color:#656980">' + escapeHtml(message) + '</p><p style="margin:24px 0"><a href="' + escapeHtml(link) + '" style="background:#6d5ce8;color:white;padding:11px 17px;border-radius:9px;text-decoration:none;display:inline-block">เปิด THP</a></p><small style="color:#9295a6">อีเมลอัตโนมัติจากระบบ THP</small></div>';
 }
 async function asByteView(part,index){
-  if(ArrayBuffer.isView(part)){
-    return new Uint8Array(part.buffer,part.byteOffset,part.byteLength);
-  }
   const tag=Object.prototype.toString.call(part);
-  if(tag==="[object ArrayBuffer]"||(typeof SharedArrayBuffer!=="undefined"&&tag==="[object SharedArrayBuffer]")){
-    return new Uint8Array(part);
+  if(ArrayBuffer.isView(part)){
+    if(Number.isSafeInteger(part.length)&&part.length>=0){
+      const copy=new Uint8Array(part.length);
+      for(let i=0;i<part.length;i++){
+        const value=Number(part[i]);
+        if(!Number.isFinite(value))throw new TypeError("bytesJoin part "+index+" has a non-byte value at "+i);
+        copy[i]=value&255;
+      }
+      return copy;
+    }
+    if(Number.isSafeInteger(part.byteLength)&&part.byteLength>=0){
+      const view=new Uint8Array(part.buffer,part.byteOffset||0,part.byteLength);
+      const copy=new Uint8Array(view.length);
+      for(let i=0;i<view.length;i++)copy[i]=view[i];
+      return copy;
+    }
   }
-  if(Array.isArray(part)){
-    const copy=new Uint8Array(part.length);
-    for(let i=0;i<part.length;i++)copy[i]=Number(part[i])&255;
+  if(tag==="[object ArrayBuffer]"||(typeof SharedArrayBuffer!=="undefined"&&tag==="[object SharedArrayBuffer]")){
+    const view=new Uint8Array(part);
+    const copy=new Uint8Array(view.length);
+    for(let i=0;i<view.length;i++)copy[i]=view[i];
     return copy;
   }
-  if(part&&Number.isSafeInteger(part.length)&&part.length>=0&&typeof part!=="string"){
+  if(Array.isArray(part)||(part&&Number.isSafeInteger(part.length)&&part.length>=0&&typeof part!=="string")){
     const copy=new Uint8Array(part.length);
     for(let i=0;i<part.length;i++){
       const value=Number(part[i]);
@@ -219,15 +231,15 @@ function bytesJoin(...parts){
   let total=0;
   for(let i=0;i<parts.length;i++){
     const view=asByteView(parts[i],i);
-    if(!Number.isSafeInteger(view.byteLength)||view.byteLength<0)throw new RangeError("bytesJoin part length invalid at "+i);
-    total+=view.byteLength;
+    if(!Number.isSafeInteger(view.length)||view.length<0)throw new RangeError("bytesJoin part length invalid at "+i);
+    total+=view.length;
     if(!Number.isSafeInteger(total))throw new RangeError("bytesJoin total length overflow");
     views[i]=view;
   }
   const out=new Uint8Array(total);
   let offset=0;
   for(const view of views){
-    for(let i=0;i<view.byteLength;i++){
+    for(let i=0;i<view.length;i++){
       if(offset>=total)throw new RangeError("bytesJoin offset overflow");
       out[offset++]=view[i];
     }
