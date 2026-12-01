@@ -139,6 +139,7 @@ async function start(){try{const conf=await api("/api/config");const me=await ap
 start();
 </script></body></html>`;
 
+const SERVICE_WORKER = "self.addEventListener(\"push\",event=>{let data={title:\"THP\",body:\"มีการแจ้งเตือนใหม่\",url:\"/\"};try{if(event.data)data=event.data.json()}catch{}event.waitUntil(self.registration.showNotification(data.title||\"THP\",{body:data.body||\"มีการแจ้งเตือนใหม่\",tag:data.tag||\"thp\",data:{url:data.url||\"/\"},renotify:false}))});self.addEventListener(\"notificationclick\",event=>{event.notification.close();const target=event.notification.data&&event.notification.data.url||\"/\";event.waitUntil(clients.matchAll({type:\"window\",includeUncontrolled:true}).then(list=>{for(const client of list){if(\"focus\" in client){client.navigate(target);return client.focus()}}return clients.openWindow(target)}))});";
 function base64Text(value) {
   const bytes = utf8(value); let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
@@ -343,6 +344,7 @@ export class THPDatabase extends DurableObject {
 function urgencyPoints(dueAt){const hours=(new Date(dueAt).getTime()-Date.now())/3600000;if(!Number.isFinite(hours)||hours<=0)return 20;if(hours<=3)return 100;if(hours<=12)return 80;if(hours<=24)return 60;if(hours<=72)return 40;if(hours<=168)return 30;return 20}
 async function apiRoute(request, env, ctx) {
   const url=new URL(request.url),path=url.pathname,method=request.method.toUpperCase();
+  if(path==="/sw.js")return new Response(SERVICE_WORKER,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-cache","service-worker-allowed":"/","x-content-type-options":"nosniff"}});
   if(path==="/api/health"){const tables=await q(env,"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");const themes=await q(env,"SELECT COUNT(*) AS total FROM themes");return json({ok:true,app:APP_NAME,storage:"Cloudflare Durable Objects SQLite + R2",databaseReady:tables.length>=12,tableCount:tables.length,themeCount:themes[0]?.total||0,r2Configured:!!env.FILES});}
   if(path==="/api/config")return json({googleEnabled:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET&&env.SESSION_SECRET),emailEnabled:!!(env.SMTP_USER&&env.SMTP_APP_PASSWORD)});
   if(path==="/api/auth/google"&&method==="GET")return createOAuth(request,env);
@@ -490,7 +492,27 @@ async function apiRoute(request, env, ctx) {
   if(path==="/api/notifications/read-all"&&method==="POST"){await run(env,"UPDATE notifications SET is_read=1 WHERE user_id=?",[user.id]);return json({ok:true})}
   const readMatch=path.match(/^\/api\/notifications\/([a-f0-9-]+)\/read$/i);
   if(readMatch&&method==="POST"){await run(env,"UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?",[readMatch[1],user.id]);return json({ok:true})}
-  if(path==="/api/settings"&&method==="GET")return json((await q(env,"SELECT * FROM user_settings WHERE user_id=?",[user.id]))[0]||{});
+  if(path==="/api/push/vapid"&&method==="GET")return json({publicKey:env.VAPID_PUBLIC_KEY||null});
+  if(path==="/api/push/subscribe"&&method==="POST"){
+    const b=await body(request),endpoint=clean(b.endpoint,2000),p256dh=clean(b.keys?.p256dh,200),auth=clean(b.keys?.auth,100);
+    try{if(new URL(endpoint).protocol!=="https:")return fail("Push endpoint ต้องเป็น HTTPS")}catch{return fail("Push endpoint ไม่ถูกต้อง")}
+    if(!endpoint||!p256dh||!auth)return fail("ข้อมูล Push subscription ไม่ครบ");
+    if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)return fail("ระบบ Push ยังไม่ได้ตั้งค่า VAPID key",503);
+    await run(env,"INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,created_at=excluded.created_at",[endpoint,user.id,p256dh,auth,isoNow()]);
+    return json({ok:true});
+  }
+  if(path==="/api/push/unsubscribe"&&method==="POST"){
+    const b=await body(request),endpoint=clean(b.endpoint,2000);if(!endpoint)return fail("ไม่พบ Push endpoint");
+    await run(env,"DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?",[endpoint,user.id]);return json({ok:true});
+  }
+  if(path==="/api/push/test"&&method==="POST"){
+    if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)return fail("ระบบ Push ยังไม่ได้ตั้งค่า VAPID key",503);
+    const subs=await q(env,"SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?",[user.id]);if(!subs.length)return fail("ยังไม่ได้เปิด Web Push บนอุปกรณ์นี้",400);
+    const result=await pushUser(env,user.id,{title:"ทดสอบ Web Push จาก THP",body:"ระบบแจ้งเตือนบนอุปกรณ์นี้พร้อมใช้งานแล้ว",url:"/",tag:"thp-test-"+Date.now()});
+    if(!result.sent)return fail("ส่ง Web Push ไม่สำเร็จ โปรดลองเปิดรับการแจ้งเตือนอีกครั้ง",502);
+    return json({ok:true,sent:result.sent,failed:result.failed});
+  }
+  if(path==="/api/settings"&&method==="GET"){const settings=(await q(env,"SELECT * FROM user_settings WHERE user_id=?",[user.id]))[0]||{};settings.push_enabled=(await q(env,"SELECT COUNT(*) AS total FROM push_subscriptions WHERE user_id=?",[user.id]))[0]?.total>0;return json(settings)}
   if(path==="/api/settings"&&method==="PUT"){
     const b=await body(request);
     await run(env,"UPDATE user_settings SET email_enabled=?,reminder_24h=?,reminder_3h=?,reminder_due=?,timezone=? WHERE user_id=?",[b.email_enabled?1:0,b.reminder_24h?1:0,b.reminder_3h?1:0,b.reminder_due?1:0,["Asia/Bangkok","Asia/Singapore","UTC"].includes(b.timezone)?b.timezone:"Asia/Bangkok",user.id]);
