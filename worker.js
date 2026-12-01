@@ -221,7 +221,7 @@ async function oauthCallback(request, env) {
 }
 async function reminderJob(env, ctx) {
   const now = Date.now();
-  const tasks = await q(env, "SELECT * FROM tasks WHERE due_at>=? AND due_at<=?", [new Date(now - 86400000).toISOString(), new Date(now + 86400000).toISOString()]);
+  const tasks = await q(env, "SELECT * FROM tasks WHERE due_at>=? AND due_at<=? AND ((type='private' AND NOT EXISTS(SELECT 1 FROM submissions s WHERE s.task_id=tasks.id AND s.user_id=tasks.owner_id AND s.status='approved')) OR (type='group' AND NOT EXISTS(SELECT 1 FROM submissions s WHERE s.task_id=tasks.id AND s.status='approved')))", [new Date(now - 86400000).toISOString(), new Date(now + 86400000).toISOString()]);
   for (const task of tasks) {
     const delta = new Date(task.due_at).getTime() - now;
     let kind = "";
