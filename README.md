@@ -34,11 +34,11 @@ Worker และ R2 ถูกเตรียมไว้แล้ว แต่ G
 
 Cloudflare Dashboard → Workers & Pages → thp → Settings → Variables and Secrets
 
-สร้าง secrets ต่อไปนี้:
+สร้าง secrets ต่อไปนี้ (SESSION_SECRET ตั้งค่าให้แล้วโดยระบบ):
 
 | Secret | วิธีนำค่าไปใส่ |
 |---|---|
-| SESSION_SECRET | สร้างค่าสุ่มยาวอย่างน้อย 32 bytes |
+| SESSION_SECRET | สร้างและตั้งไว้ใน Cloudflare ให้แล้ว ไม่ต้องตั้งเพิ่ม |
 | GOOGLE_CLIENT_ID | OAuth Client ID จาก Google Cloud Console |
 | GOOGLE_CLIENT_SECRET | OAuth Client Secret จาก Google Cloud Console |
 | SMTP_USER | Gmail address ที่ต้องการใช้เป็นผู้ส่ง |
@@ -46,7 +46,7 @@ Cloudflare Dashboard → Workers & Pages → thp → Settings → Variables and 
 
 ห้าม commit credentials ลง GitHub และห้ามวาง Gmail App Password ใน frontend
 
-รายละเอียดขั้นตอนอยู่ใน docs/SETUP.md และ docs/GOOGLE-AND-GMAIL-SETUP.md
+รายละเอียดขั้นตอนอยู่ใน docs/SETUP.md และ docs/GOOGLE-AND-GMAIL-SETUP.md โดยหน้า Settings มีปุ่มทดสอบส่งอีเมล และหน้า Groups มีปุ่มเชิญเพื่อนด้วยอีเมล
 
 ## Deploy ซ้ำด้วย Wrangler
 
