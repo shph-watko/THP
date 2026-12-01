@@ -189,12 +189,22 @@ async function smtpSend(env, to, subject, html) {
 function mailTemplate(title, message, link) {
   return '<div style="font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:28px;border:1px solid #e8e8f0;border-radius:16px;color:#24243a"><div style="font-size:20px;font-weight:700;color:#6d5ce8">THP</div><h2 style="font-size:19px;margin:20px 0 8px">' + escapeHtml(title) + '</h2><p style="line-height:1.7;color:#656980">' + escapeHtml(message) + '</p><p style="margin:24px 0"><a href="' + escapeHtml(link) + '" style="background:#6d5ce8;color:white;padding:11px 17px;border-radius:9px;text-decoration:none;display:inline-block">เปิด THP</a></p><small style="color:#9295a6">อีเมลอัตโนมัติจากระบบ THP</small></div>';
 }
+async function bytesJoin(...parts){const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
+async function hmac256(keyBytes,data){const key=await crypto.subtle.importKey("raw",keyBytes,{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",key,data))}
+async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
+async function hkdfExpand(prk,info,length){let out=new Uint8Array(0),previous=new Uint8Array(0),counter=1;while(out.length<length){previous=await hmac256(prk,bytesJoin(previous,info,new Uint8Array([counter++])));out=bytesJoin(out,previous)}return out.slice(0,length)}
+async function createVapidToken(env,audience){if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY)throw new Error("VAPID keys are not configured");const head=b64url(utf8(JSON.stringify({typ:"JWT",alg:"ES256"}))),claims=b64url(utf8(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+12*3600,sub:"mailto:"+(env.SMTP_USER||"thp@hr-phonixcenter.workers.dev")}))),unsigned=head+"."+claims;const key=await crypto.subtle.importKey("pkcs8",unb64url(env.VAPID_PRIVATE_KEY),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);const signature=new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,utf8(unsigned)));return unsigned+"."+b64url(signature)}
+async function encryptPush(subscription,payload){const uaPublic=unb64url(subscription.p256dh),auth=unb64url(subscription.auth);if(uaPublic.length!==65||auth.length!==16)throw new Error("Invalid push subscription keys");const recipient=await crypto.subtle.importKey("raw",uaPublic,{name:"ECDH",namedCurve:"P-256"},false,[]),ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]),asPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey)),shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:recipient},ephemeral.privateKey,256));const authPrk=await hkdfExtract(auth,shared),info=bytesJoin(utf8("WebPush: info"),new Uint8Array([0]),uaPublic,asPublic),ikm=await hkdfExpand(authPrk,info,32),salt=new Uint8Array(16);crypto.getRandomValues(salt);const prk=await hkdfExtract(salt,ikm),cek=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: aes128gcm"),new Uint8Array([0])),16),nonce=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: nonce"),new Uint8Array([0])),12),key=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]),plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2])),cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},key,plain)),rs=new Uint8Array([0,0,16,0]),header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);return bytesJoin(header,cipher)}
+async function sendWebPush(env,subscription,payload){const endpoint=new URL(subscription.endpoint);if(endpoint.protocol!=="https:")throw new Error("Push endpoint must use HTTPS");const jwt=await createVapidToken(env,endpoint.origin),encrypted=await encryptPush(subscription,payload);const response=await fetch(subscription.endpoint,{method:"POST",headers:{"Authorization":"vapid t="+jwt+", k="+env.VAPID_PUBLIC_KEY,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"60","Urgency":"normal"},body:encrypted});return {status:response.status,ok:response.ok}}
+async function pushUser(env,userId,payload){if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)return {sent:0,failed:0};const subscriptions=await q(env,"SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?",[userId]);let sent=0,failed=0;for(const sub of subscriptions){try{const result=await sendWebPush(env,sub,payload);if(result.ok)sent++;else{failed++;if(result.status===404||result.status===410)await run(env,"DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?",[sub.endpoint,userId])}}catch(e){failed++;console.error("webpush_send_failed",String(e?.message||e).slice(0,160))}}return {sent,failed}}
 async function notify(env, ctx, userId, type, title, message, link = "/") {
   await run(env, "INSERT INTO notifications(id,user_id,type,title,message,link,is_read,created_at) VALUES(?,?,?,?,?,?,0,?)", [rid(), userId, type, title, message, link, isoNow()]);
   const rows = await q(env, "SELECT u.email,s.email_enabled FROM users u LEFT JOIN user_settings s ON s.user_id=u.id WHERE u.id=?", [userId]);
   if (rows[0] && rows[0].email_enabled !== 0 && env.SMTP_USER && env.SMTP_APP_PASSWORD) {
-    const origin = APP_URL;
-    ctx.waitUntil(smtpSend(env, rows[0].email, title, mailTemplate(title, message, new URL(link, origin).href)).catch(e => console.error("email_delivery_failed", e.message)));
+    ctx.waitUntil(smtpSend(env, rows[0].email, title, mailTemplate(title, message, new URL(link, APP_URL).href)).catch(e => console.error("email_delivery_failed", String(e?.message||e).slice(0,160))));
+  }
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    ctx.waitUntil(pushUser(env,userId,{title,body:message,url:link,tag:"thp-"+type+"-"+rid()}).catch(e=>console.error("webpush_dispatch_failed",String(e?.message||e).slice(0,160))));
   }
 }
 function randomGroupCode() {
@@ -280,6 +290,7 @@ export class THPDatabase extends DurableObject {
         "CREATE TABLE IF NOT EXISTS themes(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,price INTEGER NOT NULL,primary_color TEXT NOT NULL,bg_color TEXT NOT NULL,surface_color TEXT NOT NULL,text_color TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS user_themes(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,theme_id TEXT NOT NULL REFERENCES themes(id),created_at TEXT NOT NULL,PRIMARY KEY(user_id,theme_id))",
         "CREATE TABLE IF NOT EXISTS user_theme_selection(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,theme_id TEXT NOT NULL REFERENCES themes(id))",
+        "CREATE TABLE IF NOT EXISTS push_subscriptions(endpoint TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,p256dh TEXT NOT NULL,auth TEXT NOT NULL,created_at TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS reminder_log(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,reminder_type TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,task_id,reminder_type))",
         "CREATE INDEX IF NOT EXISTS idx_tasks_owner_due ON tasks(owner_id,due_at)",
         "CREATE INDEX IF NOT EXISTS idx_tasks_group_due ON tasks(group_id,due_at)",
@@ -329,6 +340,7 @@ export class THPDatabase extends DurableObject {
   }
 }
 
+function urgencyPoints(dueAt){const hours=(new Date(dueAt).getTime()-Date.now())/3600000;if(!Number.isFinite(hours)||hours<=0)return 20;if(hours<=3)return 100;if(hours<=12)return 80;if(hours<=24)return 60;if(hours<=72)return 40;if(hours<=168)return 30;return 20}
 async function apiRoute(request, env, ctx) {
   const url=new URL(request.url),path=url.pathname,method=request.method.toUpperCase();
   if(path==="/api/health"){const tables=await q(env,"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");const themes=await q(env,"SELECT COUNT(*) AS total FROM themes");return json({ok:true,app:APP_NAME,storage:"Cloudflare Durable Objects SQLite + R2",databaseReady:tables.length>=12,tableCount:tables.length,themeCount:themes[0]?.total||0,r2Configured:!!env.FILES});}
@@ -353,7 +365,7 @@ async function apiRoute(request, env, ctx) {
     return json(await q(env,"SELECT t.*,g.name AS group_name,s.status AS submission_status,s.id AS submission_id,s.submitted_at FROM tasks t LEFT JOIN study_groups g ON g.id=t.group_id LEFT JOIN submissions s ON s.task_id=t.id AND s.user_id=? WHERE t.owner_id=? OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=t.group_id AND gm.user_id=?) OR t.reviewer_id=? OR LOWER(t.reviewer_email)=LOWER(?) ORDER BY t.due_at",[user.id,user.id,user.id,user.id,user.email]));
   }
   if(path==="/api/tasks"&&method==="POST"){
-    const b=await body(request),title=clean(b.title,180),due=new Date(b.due_at),points=Math.max(0,Math.min(1000,Number(b.points??20))),type=b.type==="group"?"group":"private",groupId=type==="group"?clean(b.group_id,80):null,reviewerEmail=clean(b.reviewer_email,254).toLowerCase()||null;
+    const b=await body(request),title=clean(b.title,180),due=new Date(b.due_at),points=urgencyPoints(due.toISOString()),type=b.type==="group"?"group":"private",groupId=type==="group"?clean(b.group_id,80):null,reviewerEmail=clean(b.reviewer_email,254).toLowerCase()||null;
     if(!title||!b.due_at||Number.isNaN(due.getTime())||!Number.isInteger(points))return fail("กรุณากรอกชื่อการบ้าน วันส่ง และแต้มให้ถูกต้อง");
     if(reviewerEmail&&reviewerEmail===user.email.toLowerCase())return fail("ไม่สามารถกำหนดตัวเองเป็นผู้ตรวจได้");
     if(type==="group"&&!(await q(env,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=?",[groupId,user.id])).length)return fail("คุณไม่ได้เป็นสมาชิกของกลุ่มนี้",403);
@@ -407,7 +419,7 @@ async function apiRoute(request, env, ctx) {
     const id=taskMatch[1],b=await body(request),t=(await q(env,"SELECT * FROM tasks WHERE id=? AND owner_id=?",[id,user.id]))[0];
     if(!t)return fail("ไม่พบการบ้านหรือไม่มีสิทธิ์แก้ไข",404);
     if((await q(env,"SELECT 1 FROM point_ledger WHERE source_type='task' AND source_id=? LIMIT 1",[id])).length)return fail("งานนี้ได้รับแต้มแล้ว จึงแก้ไขหรือลบไม่ได้",409);
-    const due=new Date(b.due_at||t.due_at),points=Math.max(0,Math.min(1000,Number(b.points??t.points)));
+    const due=new Date(b.due_at||t.due_at),points=urgencyPoints(due.toISOString());
     if(!clean(b.title||t.title,180)||Number.isNaN(due.getTime())||!Number.isInteger(points))return fail("ข้อมูลการบ้านไม่ถูกต้อง");
     await run(env,"UPDATE tasks SET title=?,subject=?,details=?,due_at=?,priority=?,points=?,reviewer_email=?,updated_at=? WHERE id=?",[clean(b.title||t.title,180),clean(b.subject??t.subject,100),clean(b.details??t.details,3000),due.toISOString(),["ต่ำ","ปกติ","สูง"].includes(b.priority)?b.priority:t.priority,points,clean(b.reviewer_email??t.reviewer_email,254).toLowerCase()||null,isoNow(),id]);
     return json({ok:true});
