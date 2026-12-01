@@ -26,13 +26,13 @@
 
 ข้อควรระวัง: OAuth consent screen แบบ Testing อาจจำกัดผู้ใช้ไว้เฉพาะ test users จนกว่าจะ publish/ผ่านการตรวจตามเงื่อนไข Google
 
-## 2. สร้าง SESSION_SECRET
+## 2. SESSION_SECRET
 
-สร้างค่าสุ่มที่คาดเดาไม่ได้อย่างน้อย 32 bytes เช่นใช้คำสั่งนี้ใน Terminal:
+ฉันสร้างค่าสุ่มความยาว 48 bytes และตั้งเป็น Worker Secret ชื่อ SESSION_SECRET ใน Cloudflare ให้แล้ว จึงไม่ต้องตั้งค่านี้เพิ่ม หากต้อง rotate secret ในอนาคต ให้สร้างค่าสุ่มใหม่ เช่น:
 
     openssl rand -hex 32
 
-นำผลลัพธ์ไปเพิ่มใน Cloudflare เป็น Secret ชื่อ SESSION_SECRET ห้ามใส่ค่าไว้ใน GitHub
+แล้วอัปเดต Secret ชื่อ SESSION_SECRET ใน Cloudflare เท่านั้น การ rotate จะทำให้ session ที่ล็อกอินอยู่เดิมหมดอายุและต้องล็อกอินใหม่
 
 ## 3. ตั้งค่า Gmail App Password
 
