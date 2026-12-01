@@ -190,64 +190,7 @@ async function smtpSend(env, to, subject, html) {
 function mailTemplate(title, message, link) {
   return '<div style="font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:28px;border:1px solid #e8e8f0;border-radius:16px;color:#24243a"><div style="font-size:20px;font-weight:700;color:#6d5ce8">THP</div><h2 style="font-size:19px;margin:20px 0 8px">' + escapeHtml(title) + '</h2><p style="line-height:1.7;color:#656980">' + escapeHtml(message) + '</p><p style="margin:24px 0"><a href="' + escapeHtml(link) + '" style="background:#6d5ce8;color:white;padding:11px 17px;border-radius:9px;text-decoration:none;display:inline-block">เปิด THP</a></p><small style="color:#9295a6">อีเมลอัตโนมัติจากระบบ THP</small></div>';
 }
-async function asByteView(part,index){
-  const tag=Object.prototype.toString.call(part);
-  if(ArrayBuffer.isView(part)){
-    if(Number.isSafeInteger(part.length)&&part.length>=0){
-      const copy=new Uint8Array(part.length);
-      for(let i=0;i<part.length;i++){
-        const value=Number(part[i]);
-        if(!Number.isFinite(value))throw new TypeError("bytesJoin part "+index+" has a non-byte value at "+i);
-        copy[i]=value&255;
-      }
-      return copy;
-    }
-    if(Number.isSafeInteger(part.byteLength)&&part.byteLength>=0){
-      const view=new Uint8Array(part.buffer,part.byteOffset||0,part.byteLength);
-      const copy=new Uint8Array(view.length);
-      for(let i=0;i<view.length;i++)copy[i]=view[i];
-      return copy;
-    }
-  }
-  if(tag==="[object ArrayBuffer]"||(typeof SharedArrayBuffer!=="undefined"&&tag==="[object SharedArrayBuffer]")){
-    const view=new Uint8Array(part);
-    const copy=new Uint8Array(view.length);
-    for(let i=0;i<view.length;i++)copy[i]=view[i];
-    return copy;
-  }
-  if(Array.isArray(part)||(part&&Number.isSafeInteger(part.length)&&part.length>=0&&typeof part!=="string")){
-    const copy=new Uint8Array(part.length);
-    for(let i=0;i<part.length;i++){
-      const value=Number(part[i]);
-      if(!Number.isFinite(value))throw new TypeError("bytesJoin part "+index+" has a non-byte value at "+i);
-      copy[i]=value&255;
-    }
-    return copy;
-  }
-  throw new TypeError("bytesJoin unsupported part "+index+" ("+tag+")");
-}
-function bytesJoin(...parts){
-  const views=new Array(parts.length);
-  let total=0;
-  for(let i=0;i<parts.length;i++){
-    const view=asByteView(parts[i],i);
-    if(!Number.isSafeInteger(view.length)||view.length<0)throw new RangeError("bytesJoin part length invalid at "+i);
-    total+=view.length;
-    if(!Number.isSafeInteger(total))throw new RangeError("bytesJoin total length overflow");
-    views[i]=view;
-  }
-  const out=new Uint8Array(total);
-  let offset=0;
-  for(const view of views){
-    for(let i=0;i<view.length;i++){
-      if(offset>=total)throw new RangeError("bytesJoin offset overflow");
-      out[offset++]=view[i];
-    }
-  }
-  if(offset!==total)throw new RangeError("bytesJoin size mismatch");
-  return out;
-}
-function sha256(input){
+async function sha256(input){
  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
  let h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
  const len=input.length,paddedLen=Math.ceil((len+9)/64)*64,msg=new Uint8Array(paddedLen);for(let i=0;i<len;i++)msg[i]=input[i];msg[len]=0x80;
@@ -396,22 +339,22 @@ async function encryptPush(subscription,payload){
     stage="HKDF extract using browser auth secret";
     const authPrk=await hkdfExtract(auth,shared);
     stage="HKDF derive input key material";
-    const info=bytesJoin(utf8("WebPush: info"),new Uint8Array([0]),uaPublic,asPublic);
+    const info=new Uint8Array([...utf8("WebPush: info"),0,...uaPublic,...asPublic]);
     const ikm=await hkdfExpand(authPrk,info,32);
     stage="generate content salt";
     const salt=new Uint8Array(16);crypto.getRandomValues(salt);
     stage="HKDF derive AES-GCM key and nonce";
     const prk=await hkdfExtract(salt,ikm);
-    const cek=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: aes128gcm"),new Uint8Array([0])),16);
-    const nonce=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: nonce"),new Uint8Array([0])),12);
+    const cek=await hkdfExpand(prk,new Uint8Array([...utf8("Content-Encoding: aes128gcm"),0]),16);
+    const nonce=await hkdfExpand(prk,new Uint8Array([...utf8("Content-Encoding: nonce"),0]),12);
     if(cek.length!==16||nonce.length!==12)throw new Error("derived AES key/nonce length invalid");
     stage="AES-128-GCM encrypt payload";
-    const plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2]));
+    const plain=new Uint8Array([...utf8(JSON.stringify(payload)),2]);
     const cipher=aesGcmEncrypt(cek,nonce,plain);
     stage="assemble RFC 8291 aes128gcm record";
     const rs=new Uint8Array([0,0,16,0]);
-    const header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);
-    return bytesJoin(header,cipher);
+    const header=new Uint8Array([...salt,...rs,asPublic.length,...asPublic]);
+    return new Uint8Array([...header,...cipher]);
   } catch(error) {
     throw new Error(stage+": "+String(error?.message||error));
   }
