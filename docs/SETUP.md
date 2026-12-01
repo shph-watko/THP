@@ -41,7 +41,7 @@
 3. เปิดหน้า Google Account → Security → App passwords
 4. สร้าง App Password ชื่อ THP
 5. นำ App Password 16 ตัวไปเพิ่มใน Cloudflare Secret ชื่อ SMTP_APP_PASSWORD
-6. เพิ่ม SMTP_USER เป็น Text variable หรือ Secret ที่มี Gmail address ผู้ส่ง
+6. เพิ่ม SMTP_USER เป็น Text variable หรือ Secret ที่มี Gmail address ผู้ส่ง ตรวจสอบอีกครั้งหลัง Deploy เพราะการอัปโหลดโค้ดผ่าน API อาจลบตัวแปรข้อความที่ไม่ได้แนบไปกับ metadata
 7. ในหน้า Settings ของ THP เปิดอีเมลแจ้งเตือน และทดสอบส่งอีเมล
 
 แอปส่ง SMTP ผ่าน TLS ไปที่ smtp.gmail.com พอร์ต 465 ใช้ App Password ฝั่ง Worker เท่านั้น ห้ามใช้รหัสผ่าน Gmail ปกติ และห้ามใส่ App Password ใน GitHub
@@ -62,7 +62,15 @@ App Password อาจไม่แสดงในบัญชี Google Workspac
 10. ทดสอบอีเมลจาก Settings หลังตั้งค่า Gmail secrets
 11. ทดสอบ Cron ด้วยงานที่ใกล้ถึงกำหนด โดยตรวจ Logs ของ Worker
 
-## 5. Local development
+## 5. Web Push (optional)
+
+No external push provider account or manual VAPID setup is required. The Worker generates an ECDSA P-256 VAPID key pair the first time it is needed and persists it inside the THP Durable Object. Each user enables Push from Settings on each device/browser, grants browser notification permission, and can send a test notification. Email continues as the primary channel. On Android, use a supported browser such as Chrome and open the HTTPS Worker URL rather than an embedded in-app browser if the Push API is unavailable.
+
+## 6. Urgency-based points
+
+Points are computed from the time remaining until the selected due date, with a 20-point base and higher values for closer deadlines: over 7 days = 20; 3–7 days = 30; 1–3 days = 40; 12–24 hours = 60; 3–12 hours = 80; 0–3 hours = 100. The UI previews the reward; the Worker recalculates it server-side. Deadlines must be in the future.
+
+## 7. Local development
 
 1. ติดตั้ง Node.js รุ่น LTS
 2. clone repository และเข้าโฟลเดอร์ THP
