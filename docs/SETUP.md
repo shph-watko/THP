@@ -1,0 +1,80 @@
+# คู่มือติดตั้งและเปิดใช้งาน THP
+
+## สถานะทรัพยากร
+
+- Repository: https://github.com/shph-watko/THP
+- Worker: thp
+- URL: https://thp.hr-phonixcenter.workers.dev
+- R2 bucket: thp-uploads (สร้างแล้ว)
+- Durable Object class: THPDatabase (ประกาศใน Worker migration)
+- Cron: ทุก 15 นาที
+
+## 1. ตั้งค่า Google OAuth
+
+1. ไปที่ https://console.cloud.google.com/
+2. สร้างหรือเลือก Google Cloud project
+3. เปิด Google Auth Platform / OAuth consent screen และกรอกชื่อแอป THP
+4. ถ้าอยู่ในสถานะ Testing ให้เพิ่มอีเมลผู้ใช้ทุกคนที่ต้องการทดสอบใน Test users
+5. สร้าง OAuth Client ID ประเภท Web application
+6. ใส่ Authorized redirect URI ให้ตรงทุกตัวอักษร:
+   https://thp.hr-phonixcenter.workers.dev/api/auth/callback
+7. บันทึก Client ID และ Client Secret
+
+ใน Cloudflare Dashboard → Workers & Pages → thp → Settings → Variables and Secrets เพิ่ม:
+- GOOGLE_CLIENT_ID = ค่า Client ID
+- GOOGLE_CLIENT_SECRET = ค่า Client Secret
+
+ข้อควรระวัง: OAuth consent screen แบบ Testing อาจจำกัดผู้ใช้ไว้เฉพาะ test users จนกว่าจะ publish/ผ่านการตรวจตามเงื่อนไข Google
+
+## 2. สร้าง SESSION_SECRET
+
+สร้างค่าสุ่มที่คาดเดาไม่ได้อย่างน้อย 32 bytes เช่นใช้คำสั่งนี้ใน Terminal:
+
+    openssl rand -hex 32
+
+นำผลลัพธ์ไปเพิ่มใน Cloudflare เป็น Secret ชื่อ SESSION_SECRET ห้ามใส่ค่าไว้ใน GitHub
+
+## 3. ตั้งค่า Gmail App Password
+
+1. ใช้บัญชี Gmail ที่ต้องการให้ THP ส่งอีเมลออก
+2. เปิด 2-Step Verification ในบัญชี Google
+3. เปิดหน้า Google Account → Security → App passwords
+4. สร้าง App Password ชื่อ THP
+5. นำ App Password 16 ตัวไปเพิ่มใน Cloudflare Secret ชื่อ SMTP_APP_PASSWORD
+6. เพิ่ม SMTP_USER เป็น Secret ที่มี Gmail address ผู้ส่ง
+7. ในหน้า Settings ของ THP เปิดอีเมลแจ้งเตือน และทดสอบส่งอีเมล
+
+แอปส่ง SMTP ผ่าน TLS ไปที่ smtp.gmail.com พอร์ต 465 ใช้ App Password ฝั่ง Worker เท่านั้น ห้ามใช้รหัสผ่าน Gmail ปกติ และห้ามใส่ App Password ใน GitHub
+
+App Password อาจไม่แสดงในบัญชี Google Workspace หรือบัญชีที่มีนโยบายความปลอดภัยบางชนิด หากไม่มีเมนูนี้ ให้ตรวจนโยบายผู้ดูแลระบบ Google ก่อน
+
+## 4. ทดสอบระบบ
+
+1. เปิด https://thp.hr-phonixcenter.workers.dev
+2. ล็อกอินด้วยบัญชีที่เพิ่มใน Google OAuth consent screen
+3. สร้างงานส่วนตัว โดยใส่อีเมลผู้ตรวจเป็นอีเมลของเพื่อนอีกคนหนึ่ง
+4. ให้เพื่อนล็อกอินด้วยอีเมลนั้นและกดยอมรับคำเชิญ
+5. ผู้ส่งอัปโหลดรูปหลักฐาน
+6. ผู้ตรวจเปิดศูนย์ตรวจงาน กดอนุมัติหรือส่งกลับแก้ไข
+7. เมื่ออนุมัติแล้ว ตรวจสอบแต้มในหน้า แต้มและธีม
+8. สร้างกลุ่มและทดสอบส่งงานกลุ่มโดยสมาชิก
+9. แลกธีมและ reload หน้าเว็บ
+10. ทดสอบอีเมลจาก Settings หลังตั้งค่า Gmail secrets
+11. ทดสอบ Cron ด้วยงานที่ใกล้ถึงกำหนด โดยตรวจ Logs ของ Worker
+
+## 5. Local development
+
+1. ติดตั้ง Node.js รุ่น LTS
+2. clone repository และเข้าโฟลเดอร์ THP
+3. ใช้ .dev.vars.example เป็นแม่แบบ สร้าง .dev.vars จริง
+4. สำหรับ local Google OAuth ให้เพิ่ม redirect URI:
+   http://localhost:8787/api/auth/callback
+5. สั่ง:
+
+    npx wrangler dev
+
+6. deploy production:
+
+    npx wrangler deploy
+
+การทดสอบ local จะใช้ Durable Object และ R2 binding ที่ Wrangler จำลองให้ตามสภาพแวดล้อม local ส่วนข้อมูล local แยกจาก production
