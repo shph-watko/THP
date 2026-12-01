@@ -218,10 +218,19 @@ function hmac256(keyBytes,data){
   for(let i=0;i<64;i++)innerMessage[i]=innerPad[i];
   for(let i=0;i<data.length;i++)innerMessage[64+i]=data[i];
   const innerHash=sha256(innerMessage);
+  if(!innerHash||innerHash.length!==32)throw new TypeError("HMAC inner SHA-256 digest invalid");
   const outerMessage=new Uint8Array(96);
   for(let i=0;i<64;i++)outerMessage[i]=outerPad[i];
   for(let i=0;i<32;i++)outerMessage[64+i]=innerHash[i];
-  return sha256(outerMessage);
+  const rawDigest=sha256(outerMessage);
+  if(!rawDigest||rawDigest.length!==32)throw new TypeError("HMAC outer SHA-256 digest invalid");
+  const digest=new Array(32);
+  for(let i=0;i<32;i++){
+    const value=Number(rawDigest[i]);
+    if(!Number.isInteger(value)||value<0||value>255)throw new TypeError("HMAC digest byte invalid at "+i);
+    digest[i]=value;
+  }
+  return digest;
 }
 async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
 async function hkdfExpand(prk,info,length){
