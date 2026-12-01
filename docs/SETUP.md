@@ -41,7 +41,7 @@
 3. เปิดหน้า Google Account → Security → App passwords
 4. สร้าง App Password ชื่อ THP
 5. นำ App Password 16 ตัวไปเพิ่มใน Cloudflare Secret ชื่อ SMTP_APP_PASSWORD
-6. เพิ่ม SMTP_USER เป็น Secret ที่มี Gmail address ผู้ส่ง
+6. เพิ่ม SMTP_USER เป็น Text variable หรือ Secret ที่มี Gmail address ผู้ส่ง
 7. ในหน้า Settings ของ THP เปิดอีเมลแจ้งเตือน และทดสอบส่งอีเมล
 
 แอปส่ง SMTP ผ่าน TLS ไปที่ smtp.gmail.com พอร์ต 465 ใช้ App Password ฝั่ง Worker เท่านั้น ห้ามใช้รหัสผ่าน Gmail ปกติ และห้ามใส่ App Password ใน GitHub
