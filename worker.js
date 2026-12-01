@@ -208,7 +208,24 @@ function sha256(input){
 }
 function hmac256(keyBytes,data){let key=new Uint8Array(keyBytes);if(key.length>64)key=sha256(key);const block=new Uint8Array(64);block.set(key);const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}return sha256(bytesJoin(outerPad,sha256(bytesJoin(innerPad,data))))}
 async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
-async function hkdfExpand(prk,info,length){if(!Number.isInteger(length)||length<0||length>8160)throw new RangeError("HKDF output length is invalid");let out=new Uint8Array(0),previous=new Uint8Array(0),counter=1;while(out.length<length){previous=await hmac256(prk,bytesJoin(previous,info,new Uint8Array([counter++])));const joined=bytesJoin(out,previous);out=joined}if(!out||typeof out.length!=="number"||out.length<length)throw new TypeError("HKDF output buffer is invalid");const result=new Uint8Array(length);for(let i=0;i<length;i++)result[i]=Number(out[i])&255;return result}
+async function hkdfExpand(prk,info,length){
+  if(!Number.isInteger(length)||length<0||length>8160)throw new RangeError("HKDF output length is invalid");
+  const result=new Uint8Array(length);
+  let previous=new Uint8Array(0),offset=0,counter=1;
+  while(offset<length){
+    const blockInput=new Uint8Array(previous.length+info.length+1);
+    for(let i=0;i<previous.length;i++)blockInput[i]=previous[i];
+    for(let i=0;i<info.length;i++)blockInput[previous.length+i]=info[i];
+    blockInput[blockInput.length-1]=counter;
+    previous=hmac256(prk,blockInput);
+    if(!previous||!Number.isInteger(previous.length)||previous.length!==32)throw new TypeError("HKDF HMAC block invalid");
+    const count=Math.min(previous.length,length-offset);
+    for(let i=0;i<count;i++)result[offset+i]=previous[i];
+    offset+=count;
+    counter++;
+  }
+  return result;
+}
 async function createVapidToken(env,audience,keys){const head=b64url(utf8(JSON.stringify({typ:"JWT",alg:"ES256"}))),claims=b64url(utf8(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+12*3600,sub:"mailto:"+(env.SMTP_USER||"thp@hr-phonixcenter.workers.dev")}))),unsigned=head+"."+claims;const key=await crypto.subtle.importKey("pkcs8",unb64url(keys.privateKey),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);const signature=new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,utf8(unsigned).buffer));return unsigned+"."+b64url(signature)}
 
 async function encryptPush(subscription,payload){
