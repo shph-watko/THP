@@ -333,7 +333,7 @@ export class THPDatabase extends DurableObject {
         const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
         const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey));
         const privateBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8",pair.privateKey));
-        const encode = bytes => { let raw=""; for (const b of bytes) raw+=String.fromCharCode(b); return btoa(raw).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,""); };
+        const encode = bytes => b64url(bytes);
         keys = { publicKey: encode(publicBytes), privateKey: encode(privateBytes) };
         await this.ctx.storage.put("vapid_keys",keys);
         return keys;
