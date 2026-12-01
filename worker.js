@@ -542,7 +542,7 @@ async function apiRoute(request, env, ctx) {
 
 export default {
   async fetch(request,env,ctx){
-    try{const url=new URL(request.url);if(url.pathname.startsWith("/api/"))return await apiRoute(request,env,ctx);return new Response(PAGE,{headers:pageHeaders()})}
+    try{const url=new URL(request.url);if(url.pathname==="/sw.js")return new Response(SERVICE_WORKER,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-cache","service-worker-allowed":"/","x-content-type-options":"nosniff"}});if(url.pathname.startsWith("/api/"))return await apiRoute(request,env,ctx);return new Response(PAGE,{headers:pageHeaders()})}
     catch(e){console.error("thp_request_error",e?.stack||e?.message||String(e));return json({error:"ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง"},500)}
   },
   async scheduled(controller,env,ctx){try{await reminderJob(env,ctx)}catch(e){console.error("thp_scheduled_error",e?.stack||e?.message||String(e))}}
