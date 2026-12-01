@@ -19,7 +19,14 @@ function b64url(bytes) {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 function utf8(s) { return new TextEncoder().encode(s); }
-function bufferSource(bytes) { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); }
+function bufferSource(bytes) {
+  if (bytes instanceof ArrayBuffer) return bytes;
+  if (!ArrayBuffer.isView(bytes)) throw new TypeError("Web Push expected a byte buffer");
+  const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const copy = new Uint8Array(view.byteLength);
+  copy.set(view);
+  return copy.buffer;
+}
 function unb64url(s) {
   const v = s.replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(v + "=".repeat((4 - v.length % 4) % 4));
@@ -194,12 +201,27 @@ function mailTemplate(title, message, link) {
 async function bytesJoin(...parts){const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
 async function hmac256(keyBytes,data){const key=await crypto.subtle.importKey("raw",keyBytes,{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",key,bufferSource(data)))}
 async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
-async function hkdfExpand(prk,info,length){let out=new Uint8Array(0),previous=new Uint8Array(0),counter=1;while(out.length<length){previous=await hmac256(prk,bytesJoin(previous,info,new Uint8Array([counter++])));out=bytesJoin(out,previous)}return out.slice(0,length)}
+async function hkdfExpand(prk,info,length){let out=new Uint8Array(0),previous=new Uint8Array(0),counter=1;while(out.length<length){previous=await hmac256(prk,bytesJoin(previous,info,new Uint8Array([counter++])));out=bytesJoin(out,previous)}const result=new Uint8Array(length);result.set(out.subarray(0,length));return result}
 async function createVapidToken(env,audience,keys){const head=b64url(utf8(JSON.stringify({typ:"JWT",alg:"ES256"}))),claims=b64url(utf8(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+12*3600,sub:"mailto:"+(env.SMTP_USER||"thp@hr-phonixcenter.workers.dev")}))),unsigned=head+"."+claims;const key=await crypto.subtle.importKey("pkcs8",unb64url(keys.privateKey),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);const signature=new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,bufferSource(utf8(unsigned))));return unsigned+"."+b64url(signature)}
 
 async function encryptPush(subscription,payload){const uaPublic=unb64url(subscription.p256dh),auth=unb64url(subscription.auth);if(uaPublic.length!==65||auth.length!==16)throw new Error("Invalid push subscription keys");const recipient=await crypto.subtle.importKey("raw",uaPublic,{name:"ECDH",namedCurve:"P-256"},false,[]),ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]),asPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey)),shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:recipient},ephemeral.privateKey,256));const authPrk=await hkdfExtract(auth,shared),info=bytesJoin(utf8("WebPush: info"),new Uint8Array([0]),uaPublic,asPublic),ikm=await hkdfExpand(authPrk,info,32),salt=new Uint8Array(16);crypto.getRandomValues(salt);const prk=await hkdfExtract(salt,ikm),cek=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: aes128gcm"),new Uint8Array([0])),16),nonce=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: nonce"),new Uint8Array([0])),12),key=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]),plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2])),cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},key,bufferSource(plain))),rs=new Uint8Array([0,0,16,0]),header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);return bytesJoin(header,cipher)}
-async function sendWebPush(env,subscription,payload,keys){const endpoint=new URL(subscription.endpoint);if(endpoint.protocol!=="https:")throw new Error("Push endpoint must use HTTPS");const jwt=await createVapidToken(env,endpoint.origin,keys),encrypted=await encryptPush(subscription,payload);const response=await fetch(subscription.endpoint,{method:"POST",headers:{"Authorization":"vapid t="+jwt+", k="+keys.publicKey,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"60","Urgency":"normal"},body:encrypted});return {status:response.status,ok:response.ok}}
-async function pushUser(env,userId,payload,keys){const subscriptions=await q(env,"SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?",[userId]);let sent=0,failed=0;const errors=[];for(const sub of subscriptions){try{const result=await sendWebPush(env,sub,payload,keys);if(result.ok)sent++;else{failed++;errors.push("Push service HTTP "+result.status);if(result.status===404||result.status===410)await run(env,"DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?",[sub.endpoint,userId])}}catch(e){failed++;const detail=String(e?.message||e).slice(0,160);errors.push(detail);console.error("webpush_send_failed",detail)}}return {sent,failed,errors}}
+async function sendWebPush(env,subscription,payload,keys){
+  let stage="validate endpoint";
+  try {
+    const endpoint=new URL(subscription.endpoint);
+    if(endpoint.protocol!=="https:")throw new Error("Push endpoint must use HTTPS");
+    stage="create VAPID token";
+    const jwt=await createVapidToken(env,endpoint.origin,keys);
+    stage="encrypt Push payload";
+    const encrypted=await encryptPush(subscription,payload);
+    stage="send to browser push service";
+    const response=await fetch(subscription.endpoint,{method:"POST",headers:{"Authorization":"vapid t="+jwt+", k="+keys.publicKey,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"60","Urgency":"normal"},body:encrypted});
+    return {status:response.status,ok:response.ok};
+  } catch(error) {
+    throw new Error("ขั้นตอน "+stage+": "+String(error?.message||error));
+  }
+}
+async function pushUser(env,userId,payload,keys){const subscriptions=await q(env,"SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?",[userId]);let sent=0,failed=0;const errors=[];for(const sub of subscriptions){try{const result=await sendWebPush(env,sub,payload,keys);if(result.ok)sent++;else{failed++;errors.push("Push service HTTP "+result.status);if(result.status===404||result.status===410)await run(env,"DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?",[sub.endpoint,userId])}}catch(e){failed++;const detail=String(e?.message||e).slice(0,240);errors.push(detail);console.error("webpush_send_failed",detail,e?.stack||"")}}return {sent,failed,errors}}
 async function notify(env, ctx, userId, type, title, message, link = "/") {
   await run(env, "INSERT INTO notifications(id,user_id,type,title,message,link,is_read,created_at) VALUES(?,?,?,?,?,?,0,?)", [rid(), userId, type, title, message, link, isoNow()]);
   const rows = await q(env, "SELECT u.email,s.email_enabled FROM users u LEFT JOIN user_settings s ON s.user_id=u.id WHERE u.id=?", [userId]);
