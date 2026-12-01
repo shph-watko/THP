@@ -129,7 +129,8 @@ function base64Text(value) {
 }
 async function smtpSend(env, to, subject, html) {
   if (!env.SMTP_USER || !env.SMTP_APP_PASSWORD) return false;
-  const socket = connect({ hostname: "smtp.gmail.com", port: 465, secureTransport: "on" });
+  const socket = connect({ hostname: "smtp.gmail.com", port: 465 }, { secureTransport: "on" });
+  await socket.opened;
   const reader = socket.readable.getReader(), writer = socket.writable.getWriter();
   const state = { buffer: "" }, decode = new TextDecoder();
   const readReply = async () => {
@@ -468,7 +469,7 @@ async function apiRoute(request, env, ctx) {
   }
   if(path==="/api/settings/test-email"&&method==="POST"){
     if(!env.SMTP_USER||!env.SMTP_APP_PASSWORD)return fail("ยังไม่ได้ตั้งค่า SMTP_USER และ SMTP_APP_PASSWORD",400);
-    try{await smtpSend(env,user.email,"ทดสอบอีเมลจาก THP",mailTemplate("ทดสอบการส่งอีเมลสำเร็จ","ระบบ THP สามารถส่งอีเมลมายังบัญชีของคุณได้แล้ว","/"));return json({ok:true})}catch(e){console.error("email_test_failed",e.message);return fail("ส่งอีเมลไม่สำเร็จ โปรดตรวจ Gmail App Password และการตั้งค่า SMTP",502)}
+    try{await smtpSend(env,user.email,"ทดสอบอีเมลจาก THP",mailTemplate("ทดสอบการส่งอีเมลสำเร็จ","ระบบ THP สามารถส่งอีเมลมายังบัญชีของคุณได้แล้ว","/"));return json({ok:true})}catch(e){const reason=String(e?.message||"").slice(0,160);console.error("email_test_failed",reason);return fail("ส่งอีเมลไม่สำเร็จ: "+(reason.includes("SMTP rejected command:")?reason:"เชื่อมต่อ Gmail SMTP ไม่สำเร็จ โปรดตรวจค่าบัญชีผู้ส่งและ App Password"),502)}
   }
   return fail("ไม่พบ API endpoint นี้",404);
 }
