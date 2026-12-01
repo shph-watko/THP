@@ -257,7 +257,7 @@ async function encryptPush(subscription,payload){
     stage="AES-GCM encrypt payload";
     const key=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
     const plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2]));
-    const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},key,plain.buffer));
+    const cryptoPlain=new Uint8Array(plain.length);for(let i=0;i<plain.length;i++)cryptoPlain[i]=plain[i];const cryptoIv=new Uint8Array(nonce.length);for(let i=0;i<nonce.length;i++)cryptoIv[i]=nonce[i];const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:cryptoIv,tagLength:128},key,cryptoPlain));
     stage="assemble RFC 8291 aes128gcm record";
     const rs=new Uint8Array([0,0,16,0]);
     const header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);
