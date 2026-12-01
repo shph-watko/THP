@@ -190,11 +190,28 @@ async function smtpSend(env, to, subject, html) {
 function mailTemplate(title, message, link) {
   return '<div style="font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:28px;border:1px solid #e8e8f0;border-radius:16px;color:#24243a"><div style="font-size:20px;font-weight:700;color:#6d5ce8">THP</div><h2 style="font-size:19px;margin:20px 0 8px">' + escapeHtml(title) + '</h2><p style="line-height:1.7;color:#656980">' + escapeHtml(message) + '</p><p style="margin:24px 0"><a href="' + escapeHtml(link) + '" style="background:#6d5ce8;color:white;padding:11px 17px;border-radius:9px;text-decoration:none;display:inline-block">เปิด THP</a></p><small style="color:#9295a6">อีเมลอัตโนมัติจากระบบ THP</small></div>';
 }
-async function bytesJoin(...parts){const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
+async function bytesJoin(...parts){
+ let size=0;
+ for(const part of parts){
+  if(!(part instanceof Uint8Array))throw new TypeError("bytesJoin expects Uint8Array parts");
+  if(!Number.isSafeInteger(part.length)||part.length<0)throw new RangeError("bytesJoin part length invalid");
+  size+=part.length;
+ }
+ const out=new Uint8Array(size);
+ let offset=0;
+ for(const part of parts){
+  for(let i=0;i<part.length;i++){
+   if(offset>=out.length)throw new RangeError("bytesJoin offset overflow");
+   out[offset++]=part[i];
+  }
+ }
+ if(offset!==size)throw new RangeError("bytesJoin size mismatch");
+ return out;
+}
 function sha256(input){
  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
  let h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
- const len=input.length,paddedLen=Math.ceil((len+9)/64)*64,msg=new Uint8Array(paddedLen);msg.set(input);msg[len]=0x80;
+ const len=input.length,paddedLen=Math.ceil((len+9)/64)*64,msg=new Uint8Array(paddedLen);for(let i=0;i<len;i++)msg[i]=input[i];msg[len]=0x80;
  const bitLength=len*8,bitLengthHigh=Math.floor(bitLength/0x100000000),bitLengthLow=bitLength>>>0;for(let i=0;i<4;i++){msg[paddedLen-8+i]=(bitLengthHigh>>>(24-i*8))&255;msg[paddedLen-4+i]=(bitLengthLow>>>(24-i*8))&255;}
  const w=new Uint32Array(64),rotr=(x,n)=>(x>>>n)|(x<<(32-n));
  for(let off=0;off<paddedLen;off+=64){
@@ -206,7 +223,7 @@ function sha256(input){
  }
  const out=new Uint8Array(32);for(let i=0;i<8;i++){out[i*4]=h[i]>>>24;out[i*4+1]=h[i]>>>16&255;out[i*4+2]=h[i]>>>8&255;out[i*4+3]=h[i]&255}return out
 }
-function hmac256(keyBytes,data){let key=new Uint8Array(keyBytes);if(key.length>64)key=sha256(key);const block=new Uint8Array(64);block.set(key);const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}return sha256(bytesJoin(outerPad,sha256(bytesJoin(innerPad,data))))}
+function hmac256(keyBytes,data){let key=new Uint8Array(keyBytes);if(key.length>64)key=sha256(key);const block=new Uint8Array(64);if(key.length>block.length)throw new RangeError("HMAC key too large");for(let i=0;i<key.length;i++)block[i]=key[i];const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}return sha256(bytesJoin(outerPad,sha256(bytesJoin(innerPad,data))))}
 async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
 async function hkdfExpand(prk,info,length){
   if(!Number.isInteger(length)||length<0||length>8160)throw new RangeError("HKDF output length is invalid");
