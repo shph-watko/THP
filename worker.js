@@ -90,6 +90,7 @@ const PAGE = String.raw`<!doctype html><html lang="th"><head><meta charset="utf-
 @media(max-width:430px){.bottom-nav{min-height:70px;padding-left:2px;padding-right:2px}.bottom-nav button{font-size:8px;gap:3px}.bottom-nav button svg{width:18px;height:18px}.notice-card{padding:25px 20px 20px}}
 </style></head><body><div id="app"></div><div id="modal" class="modal-root"></div><div id="toast" class="toast"></div><script src="https://unpkg.com/lucide@latest"></script><script>
 const state={user:null,settings:{},view:"dashboard",tasks:[],groups:[],themes:[],notifications:[],reviews:[],points:[],month:new Date(),search:""};
+const MAX_TASK_ATTACHMENT=8*1024*1024,MAX_TASK_ATTACHMENTS=10,MAX_TASK_ATTACHMENT_TOTAL=40*1024*1024;
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"\x27]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","\x27":"&#39;"}[c]));
 const api=async(path,options={})=>{const r=await fetch(path,{credentials:"same-origin",...options});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||"เกิดข้อผิดพลาด");return d};
