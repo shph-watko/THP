@@ -262,7 +262,24 @@ function sha256(input){
  }
  const out=new Uint8Array(32);for(let i=0;i<8;i++){out[i*4]=h[i]>>>24;out[i*4+1]=h[i]>>>16&255;out[i*4+2]=h[i]>>>8&255;out[i*4+3]=h[i]&255}return out
 }
-function hmac256(keyBytes,data){let key=new Uint8Array(keyBytes);if(key.length>64)key=sha256(key);const block=new Uint8Array(64);if(key.length>block.length)throw new RangeError("HMAC key too large");for(let i=0;i<key.length;i++)block[i]=key[i];const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}return sha256(bytesJoin(outerPad,sha256(bytesJoin(innerPad,data))))}
+function hmac256(keyBytes,data){
+  let key=new Uint8Array(keyBytes);
+  if(key.length>64)key=sha256(key);
+  if(!data||!Number.isSafeInteger(data.length)||data.length<0)throw new TypeError("HMAC data must be a byte array");
+  const block=new Uint8Array(64);
+  if(key.length>block.length)throw new RangeError("HMAC key too large");
+  for(let i=0;i<key.length;i++)block[i]=key[i];
+  const innerPad=new Uint8Array(64),outerPad=new Uint8Array(64);
+  for(let i=0;i<64;i++){innerPad[i]=block[i]^0x36;outerPad[i]=block[i]^0x5c}
+  const innerMessage=new Uint8Array(64+data.length);
+  for(let i=0;i<64;i++)innerMessage[i]=innerPad[i];
+  for(let i=0;i<data.length;i++)innerMessage[64+i]=data[i];
+  const innerHash=sha256(innerMessage);
+  const outerMessage=new Uint8Array(96);
+  for(let i=0;i<64;i++)outerMessage[i]=outerPad[i];
+  for(let i=0;i<32;i++)outerMessage[64+i]=innerHash[i];
+  return sha256(outerMessage);
+}
 async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
 async function hkdfExpand(prk,info,length){
   if(!Number.isInteger(length)||length<0||length>8160)throw new RangeError("HKDF output length is invalid");
