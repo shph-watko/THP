@@ -1,0 +1,8 @@
+# Copy this file to .dev.vars and fill in local credentials.
+# Never commit .dev.vars.
+SESSION_SECRET=replace-with-a-long-random-secret
+GOOGLE_CLIENT_ID=your-google-oauth-client-id
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
+SMTP_USER=your-sending-gmail@gmail.com
+SMTP_APP_PASSWORD=your-16-character-app-password
+GOOGLE_REDIRECT_URI=http://localhost:8787/api/auth/callback
