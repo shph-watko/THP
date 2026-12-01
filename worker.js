@@ -211,7 +211,44 @@ async function hkdfExtract(salt,ikm){return hmac256(salt,ikm)}
 async function hkdfExpand(prk,info,length){let out=new Uint8Array(0),previous=new Uint8Array(0),counter=1;while(out.length<length){previous=await hmac256(prk,bytesJoin(previous,info,new Uint8Array([counter++])));out=bytesJoin(out,previous)}const result=new Uint8Array(length);result.set(out.subarray(0,length));return result}
 async function createVapidToken(env,audience,keys){const head=b64url(utf8(JSON.stringify({typ:"JWT",alg:"ES256"}))),claims=b64url(utf8(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+12*3600,sub:"mailto:"+(env.SMTP_USER||"thp@hr-phonixcenter.workers.dev")}))),unsigned=head+"."+claims;const key=await crypto.subtle.importKey("pkcs8",unb64url(keys.privateKey),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);const signature=new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,utf8(unsigned).buffer));return unsigned+"."+b64url(signature)}
 
-async function encryptPush(subscription,payload){const uaPublic=unb64url(subscription.p256dh),auth=unb64url(subscription.auth);if(uaPublic.length!==65||auth.length!==16)throw new Error("Invalid push subscription keys");const recipient=await crypto.subtle.importKey("raw",uaPublic,{name:"ECDH",namedCurve:"P-256"},false,[]),ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]),asPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey)),shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:recipient},ephemeral.privateKey,256));const authPrk=await hkdfExtract(auth,shared),info=bytesJoin(utf8("WebPush: info"),new Uint8Array([0]),uaPublic,asPublic),ikm=await hkdfExpand(authPrk,info,32),salt=new Uint8Array(16);crypto.getRandomValues(salt);const prk=await hkdfExtract(salt,ikm),cek=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: aes128gcm"),new Uint8Array([0])),16),nonce=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: nonce"),new Uint8Array([0])),12),key=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]),plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2])),cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},key,plain.buffer)),rs=new Uint8Array([0,0,16,0]),header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);return bytesJoin(header,cipher)}
+async function encryptPush(subscription,payload){
+  let stage="decode browser subscription keys";
+  try {
+    const uaPublic=unb64url(subscription.p256dh),auth=unb64url(subscription.auth);
+    if(uaPublic.length!==65||auth.length!==16)throw new Error("รูปแบบ key length ไม่ถูกต้อง (p256dh="+uaPublic.length+", auth="+auth.length+")");
+    if(uaPublic[0]!==4)throw new Error("browser p256dh is not an uncompressed P-256 point");
+    stage="import browser P-256 public key";
+    const recipient=await crypto.subtle.importKey("raw",uaPublic,{name:"ECDH",namedCurve:"P-256"},false,[]);
+    stage="generate server ephemeral P-256 key";
+    const ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+    const asPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey));
+    stage="derive ECDH shared secret from browser key";
+    const shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:recipient},ephemeral.privateKey,256));
+    if(shared.length!==32)throw new Error("ECDH shared secret length is "+shared.length+" bytes");
+    stage="HKDF extract using browser auth secret";
+    const authPrk=await hkdfExtract(auth,shared);
+    stage="HKDF derive input key material";
+    const info=bytesJoin(utf8("WebPush: info"),new Uint8Array([0]),uaPublic,asPublic);
+    const ikm=await hkdfExpand(authPrk,info,32);
+    stage="generate content salt";
+    const salt=new Uint8Array(16);crypto.getRandomValues(salt);
+    stage="HKDF derive AES-GCM key and nonce";
+    const prk=await hkdfExtract(salt,ikm);
+    const cek=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: aes128gcm"),new Uint8Array([0])),16);
+    const nonce=await hkdfExpand(prk,bytesJoin(utf8("Content-Encoding: nonce"),new Uint8Array([0])),12);
+    if(cek.length!==16||nonce.length!==12)throw new Error("derived AES key/nonce length invalid");
+    stage="AES-GCM encrypt payload";
+    const key=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
+    const plain=bytesJoin(utf8(JSON.stringify(payload)),new Uint8Array([2]));
+    const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},key,plain.buffer));
+    stage="assemble RFC 8291 aes128gcm record";
+    const rs=new Uint8Array([0,0,16,0]);
+    const header=bytesJoin(salt,rs,new Uint8Array([asPublic.length]),asPublic);
+    return bytesJoin(header,cipher);
+  } catch(error) {
+    throw new Error(stage+": "+String(error?.message||error));
+  }
+}
 async function sendWebPush(env,subscription,payload,keys){
   let stage="validate endpoint";
   try {
