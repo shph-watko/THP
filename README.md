@@ -48,6 +48,13 @@ Cloudflare Dashboard → Workers & Pages → thp → Settings → Variables and 
 
 รายละเอียดขั้นตอนอยู่ใน docs/SETUP.md และ docs/GOOGLE-AND-GMAIL-SETUP.md โดยหน้า Settings มีปุ่มทดสอบส่งอีเมล และหน้า Groups มีปุ่มเชิญเพื่อนด้วยอีเมล
 
+## Latest UI and notification updates
+- Bottom app-style navigation on phones and compact screens.
+- Large centered modal notifications.
+- Automatic urgency points calculated from the due date: more than 7 days = 20, 3–7 days = 30, 1–3 days = 40, 12–24 hours = 60, 3–12 hours = 80, 0–3 hours = 100. The server recalculates this on create/update; past deadlines are rejected.
+- Optional Web Push on each device/browser, with enable, disable and test buttons. Email remains the primary channel.
+- VAPID ECDSA keys are generated automatically by the Worker and stored inside the THP Durable Object; no VAPID secret setup is needed.
+
 ## Deploy ซ้ำด้วย Wrangler
 
 โปรเจกต์มี wrangler.jsonc สำหรับผูก Worker, Durable Object SQLite, R2 และ Cron:
