@@ -382,7 +382,7 @@ async function apiRoute(request, env, ctx) {
     return json(await q(env,"SELECT t.*,g.name AS group_name,s.status AS submission_status,s.id AS submission_id,s.submitted_at FROM tasks t LEFT JOIN study_groups g ON g.id=t.group_id LEFT JOIN submissions s ON s.task_id=t.id AND s.user_id=? WHERE t.owner_id=? OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=t.group_id AND gm.user_id=?) OR t.reviewer_id=? OR LOWER(t.reviewer_email)=LOWER(?) ORDER BY t.due_at",[user.id,user.id,user.id,user.id,user.email]));
   }
   if(path==="/api/tasks"&&method==="POST"){
-    const b=await body(request),title=clean(b.title,180),due=new Date(b.due_at),points=urgencyPoints(due.toISOString()),type=b.type==="group"?"group":"private",groupId=type==="group"?clean(b.group_id,80):null,reviewerEmail=clean(b.reviewer_email,254).toLowerCase()||null;
+    const b=await body(request),title=clean(b.title,180),due=new Date(b.due_at),points=Number.isNaN(due.getTime())?20:urgencyPoints(due.toISOString()),type=b.type==="group"?"group":"private",groupId=type==="group"?clean(b.group_id,80):null,reviewerEmail=clean(b.reviewer_email,254).toLowerCase()||null;
     if(!title||!b.due_at||Number.isNaN(due.getTime())||due.getTime()<=Date.now())return fail("กรุณากรอกชื่อการบ้านและกำหนดวันส่งในอนาคต");
     if(reviewerEmail&&reviewerEmail===user.email.toLowerCase())return fail("ไม่สามารถกำหนดตัวเองเป็นผู้ตรวจได้");
     if(type==="group"&&!(await q(env,"SELECT 1 FROM group_members WHERE group_id=? AND user_id=?",[groupId,user.id])).length)return fail("คุณไม่ได้เป็นสมาชิกของกลุ่มนี้",403);
@@ -436,7 +436,7 @@ async function apiRoute(request, env, ctx) {
     const id=taskMatch[1],b=await body(request),t=(await q(env,"SELECT * FROM tasks WHERE id=? AND owner_id=?",[id,user.id]))[0];
     if(!t)return fail("ไม่พบการบ้านหรือไม่มีสิทธิ์แก้ไข",404);
     if((await q(env,"SELECT 1 FROM point_ledger WHERE source_type='task' AND source_id=? LIMIT 1",[id])).length)return fail("งานนี้ได้รับแต้มแล้ว จึงแก้ไขหรือลบไม่ได้",409);
-    const due=new Date(b.due_at||t.due_at),points=urgencyPoints(due.toISOString());
+    const due=new Date(b.due_at||t.due_at),points=Number.isNaN(due.getTime())?20:urgencyPoints(due.toISOString());
     if(!clean(b.title||t.title,180)||Number.isNaN(due.getTime())||due.getTime()<=Date.now())return fail("ข้อมูลไม่ถูกต้อง กรุณากำหนดวันส่งในอนาคต");
     await run(env,"UPDATE tasks SET title=?,subject=?,details=?,due_at=?,priority=?,points=?,reviewer_email=?,updated_at=? WHERE id=?",[clean(b.title||t.title,180),clean(b.subject??t.subject,100),clean(b.details??t.details,3000),due.toISOString(),["ต่ำ","ปกติ","สูง"].includes(b.priority)?b.priority:t.priority,points,clean(b.reviewer_email??t.reviewer_email,254).toLowerCase()||null,isoNow(),id]);
     return json({ok:true});
